@@ -1,82 +1,85 @@
 import os
+from enum import StrEnum
+from functools import lru_cache
 from pathlib import Path
+from typing import Final
+
+from pydantic import Field, SecretStr
+from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
-class Settings:
-    ROOT_DIR = Path(__file__).resolve().parents[2]
-    ENVIRONMENT = os.getenv("APP_ENV", "development")
+class AppEnvironment(StrEnum):
+    # 约束 APP_ENV 只允许这三个值，避免拼错环境名。
+    DEVELOPMENT = "development"
+    TEST = "test"
+    PRODUCTION = "production"
 
-    AGENT_NAME = "qa_assistant"
-    DEFAULT_BASE_URL = "https://dashscope.aliyuncs.com/compatible-mode/v1"
-    DEFAULT_MODEL = "qwen-plus"
-    DEFAULT_TEMPERATURE = 0.2
-    DEFAULT_SYSTEM_PROMPT = (
+
+class SessionBackend(StrEnum):
+    SQLITE = "sqlite"
+    MYSQL = "mysql"
+
+
+ROOT_DIR: Final[Path] = Path(__file__).resolve().parents[2]
+DEFAULT_ENVIRONMENT: Final[AppEnvironment] = AppEnvironment.DEVELOPMENT
+DEFAULT_SESSION_DB_PATH: Final[Path] = ROOT_DIR / ".data" / "sessions.db"
+
+
+def current_environment() -> AppEnvironment:
+    # 先从外部环境变量取 APP_ENV；没设置时默认走 development。
+    raw_value = os.getenv("APP_ENV", DEFAULT_ENVIRONMENT.value)
+    try:
+        return AppEnvironment(raw_value)
+    except ValueError as exc:
+        valid_values = ", ".join(environment.value for environment in AppEnvironment)
+        raise ValueError(
+            f"Invalid APP_ENV={raw_value!r}. Expected one of: {valid_values}."
+        ) from exc
+
+
+def env_files(environment: AppEnvironment | None = None) -> tuple[str, ...]:
+    # `.env` 放通用配置，`.env.<环境>` 放当前环境的覆盖配置。
+    selected_environment = environment or current_environment()
+    candidates = (
+        ROOT_DIR / ".env",
+        ROOT_DIR / f".env.{selected_environment.value}",
+    )
+    return tuple(str(path) for path in candidates if path.exists())
+
+
+class Settings(BaseSettings):
+    # BaseSettings 会按字段定义，把环境变量/.env 内容解析成一个配置对象。
+    agent_name: str = "qa_assistant"
+    app_env: AppEnvironment = Field(default=DEFAULT_ENVIRONMENT, alias="APP_ENV")
+    model_api_key: SecretStr = Field(alias="MODEL_API_KEY")
+    model_base_url: str = Field(alias="MODEL_BASE_URL")
+    model_name: str = Field(alias="MODEL_NAME")
+    temperature: float = 0.2
+    system_prompt: str = (
         "You are a helpful AI question answering assistant. "
         "Answer clearly, accurately, and concisely in Chinese unless the user asks otherwise."
     )
-    EXIT_COMMANDS = {"exit", "quit", "q"}
-    WELCOME_MESSAGE = "DeepAgents assistant is ready. Input your question."
-    EXIT_HINT = "Type `exit`, `quit`, or `q` to leave."
+    exit_commands: set[str] = {"exit", "quit", "q"}
+    welcome_message: str = "DeepAgents assistant is ready. Input your question."
+    exit_hint: str = "Type `exit`, `quit`, or `q` to leave."
+    session_backend: SessionBackend = Field(default=SessionBackend.SQLITE)
+    session_database_url: str | None = Field(default=None)
+    session_sqlite_path: Path = Field(default=DEFAULT_SESSION_DB_PATH)
+    session_mysql_host: str = Field(default="127.0.0.1")
+    session_mysql_port: int = Field(default=3306)
+    session_mysql_user: str = Field(default="root")
+    session_mysql_password: SecretStr = Field(default=SecretStr(""))
+    session_mysql_database: str | None = Field(default=None)
+    default_session_id: str = "default"
 
-    @classmethod
-    def bootstrap(cls) -> None:
-        # 先读通用配置，再让环境专属配置覆盖它。
-        for env_file in cls.env_files():
-            cls.load_env_file(env_file)
+    model_config = SettingsConfigDict(
+        env_file_encoding="utf-8",
+        extra="ignore",
+        populate_by_name=True,
+    )
 
-    @classmethod
-    def env_files(cls) -> list[Path]:
-        return [
-            cls.ROOT_DIR / ".env",
-            cls.ROOT_DIR / f".env.{cls.environment()}",
-        ]
 
-    @classmethod
-    def load_env_file(cls, env_file: Path) -> None:
-        if not env_file.exists():
-            return
-
-        for raw_line in env_file.read_text(encoding="utf-8").splitlines():
-            line = raw_line.strip()
-            if not line or line.startswith("#") or "=" not in line:
-                continue
-
-            key, value = line.split("=", 1)
-            key = key.strip()
-            value = value.strip().strip("\"'")
-            os.environ.setdefault(key, value)
-
-    @classmethod
-    def environment(cls) -> str:
-        return os.getenv("APP_ENV", cls.ENVIRONMENT)
-
-    @classmethod
-    def api_key(cls) -> str:
-        # 优先读取通用变量，同时兼容现有的 Qwen / DashScope 配置。
-        api_key = (
-            os.getenv("MODEL_API_KEY")
-            or os.getenv("QWEN_API_KEY")
-            or os.getenv("DASHSCOPE_API_KEY")
-        )
-        if not api_key:
-            raise ValueError(
-                "Missing API key. Please set MODEL_API_KEY, QWEN_API_KEY, "
-                "or DASHSCOPE_API_KEY in your environment or .env file."
-            )
-        return api_key
-
-    @classmethod
-    def base_url(cls) -> str:
-        return (
-            os.getenv("MODEL_BASE_URL")
-            or os.getenv("QWEN_BASE_URL")
-            or cls.DEFAULT_BASE_URL
-        )
-
-    @classmethod
-    def model_name(cls) -> str:
-        return os.getenv("MODEL_NAME") or os.getenv("QWEN_MODEL") or cls.DEFAULT_MODEL
-
-    @classmethod
-    def system_prompt(cls) -> str:
-        return os.getenv("SYSTEM_PROMPT") or cls.DEFAULT_SYSTEM_PROMPT
+@lru_cache(maxsize=1)
+def get_settings() -> Settings:
+    # 整个进程里只创建一次配置对象，避免重复读取文件。
+    return Settings(_env_file=env_files())

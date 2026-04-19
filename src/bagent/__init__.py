@@ -1,4 +1,4 @@
 def main() -> None:
-    from bagent.a_demo import main as a_main
+    from bagent.deepagents_demo import main as deepagents_main
 
-    a_main()
+    deepagents_main()

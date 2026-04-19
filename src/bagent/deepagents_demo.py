@@ -5,9 +5,10 @@ from deepagents import create_deep_agent
 from langchain_core.messages import AIMessage, AIMessageChunk
 from langchain_openai import ChatOpenAI
 
-from bagent.settings import Settings
+from bagent.settings import get_settings
+from bagent.session_store import SessionStore, create_session_store
 
-Settings.bootstrap()
+settings = get_settings()
 
 
 def build_model(
@@ -17,8 +18,8 @@ def build_model(
     return ChatOpenAI(
         model=model,
         temperature=temperature,
-        api_key=Settings.api_key(),
-        base_url=Settings.base_url(),
+        api_key=settings.model_api_key.get_secret_value(),
+        base_url=settings.model_base_url,
         streaming=True,
     )
 
@@ -26,9 +27,9 @@ def build_model(
 def build_agent(model: str, temperature: float) -> Any:
     llm = build_model(model=model, temperature=temperature)
     return create_deep_agent(
-        name=Settings.AGENT_NAME,
+        name=settings.agent_name,
         model=llm,
-        system_prompt=Settings.system_prompt(),
+        system_prompt=settings.system_prompt,
     )
 
 
@@ -53,16 +54,16 @@ def extract_text(token: Any) -> str:
     return ""
 
 
-def stream_answer(agent: Any, question: str) -> str:
+def stream_answer(agent: Any, messages: list[dict[str, str]]) -> str:
     answer_parts: list[str] = []
 
     # 通过 deepagents 的消息流式接口逐段打印回复。
     for chunk in agent.stream(
-        {"messages": [{"role": "user", "content": question}]},
+        {"messages": messages},
         stream_mode="messages",
         subgraphs=True,
         version="v2",
-    ):  
+    ):
         if chunk["type"] != "messages":
             continue
 
@@ -81,9 +82,13 @@ def stream_answer(agent: Any, question: str) -> str:
     return "".join(answer_parts)
 
 
-def chat_loop(agent: Any) -> None:
-    print(Settings.WELCOME_MESSAGE)
-    print(f"{Settings.EXIT_HINT}\n")
+def chat_loop(agent: Any, store: SessionStore, session_id: str) -> None:
+    message_history = store.load_messages(session_id)
+    print(settings.welcome_message)
+    print(f"{settings.exit_hint}\n")
+    if message_history:
+        turns = len(message_history) // 2
+        print(f"Resumed session `{session_id}` with {turns} previous turn(s).\n")
 
     while True:
         try:
@@ -95,12 +100,16 @@ def chat_loop(agent: Any) -> None:
         if not question:
             continue
 
-        if question.lower() in Settings.EXIT_COMMANDS:
+        if question.lower() in settings.exit_commands:
             print("Bye.")
             return
 
+        store.append_message(session_id, "user", question)
+        message_history.append({"role": "user", "content": question})
         print("Assistant> ", end="", flush=True)
-        stream_answer(agent, question)
+        answer = stream_answer(agent, message_history)
+        store.append_message(session_id, "assistant", answer)
+        message_history.append({"role": "assistant", "content": answer})
 
 
 def parse_args() -> argparse.Namespace:
@@ -115,14 +124,19 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         "-m",
         "--model",
-        default=Settings.model_name(),
-        help=f"Model name. Defaults to {Settings.DEFAULT_MODEL}.",
+        default=settings.model_name,
+        help="Model name. Defaults to MODEL_NAME from the active environment.",
     )
     parser.add_argument(
         "--temperature",
         type=float,
-        default=Settings.DEFAULT_TEMPERATURE,
+        default=settings.temperature,
         help="Sampling temperature.",
+    )
+    parser.add_argument(
+        "--session-id",
+        default=settings.default_session_id,
+        help="Conversation session ID used to load and persist chat history.",
     )
     return parser.parse_args()
 
@@ -130,12 +144,17 @@ def parse_args() -> argparse.Namespace:
 def main() -> None:
     args = parse_args()
     agent = build_agent(model=args.model, temperature=args.temperature)
+    store = create_session_store(settings)
 
     if args.question:
-        stream_answer(agent, args.question)
+        message_history = store.load_messages(args.session_id)
+        store.append_message(args.session_id, "user", args.question)
+        message_history.append({"role": "user", "content": args.question})
+        answer = stream_answer(agent, message_history)
+        store.append_message(args.session_id, "assistant", answer)
         return
 
-    chat_loop(agent)
+    chat_loop(agent, store=store, session_id=args.session_id)
 
 
 if __name__ == "__main__":
