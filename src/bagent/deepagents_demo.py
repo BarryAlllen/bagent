@@ -6,7 +6,7 @@ from langchain_core.messages import AIMessage, AIMessageChunk
 from langchain_openai import ChatOpenAI
 
 from bagent.settings import get_settings
-from bagent.session_store import SessionStore, create_session_store
+from bagent.store import SessionStore, create_session_store
 
 settings = get_settings()
 
@@ -18,8 +18,8 @@ def build_model(
     return ChatOpenAI(
         model=model,
         temperature=temperature,
-        api_key=settings.model_api_key.get_secret_value(),
-        base_url=settings.model_base_url,
+        api_key=settings.model.api_key.get_secret_value(),
+        base_url=settings.model.base_url,
         streaming=True,
     )
 
@@ -27,9 +27,9 @@ def build_model(
 def build_agent(model: str, temperature: float) -> Any:
     llm = build_model(model=model, temperature=temperature)
     return create_deep_agent(
-        name=settings.agent_name,
+        name=settings.app.agent_name,
         model=llm,
-        system_prompt=settings.system_prompt,
+        system_prompt=settings.chat.system_prompt,
     )
 
 
@@ -84,8 +84,8 @@ def stream_answer(agent: Any, messages: list[dict[str, str]]) -> str:
 
 def chat_loop(agent: Any, store: SessionStore, session_id: str) -> None:
     message_history = store.load_messages(session_id)
-    print(settings.welcome_message)
-    print(f"{settings.exit_hint}\n")
+    print(settings.chat.welcome_message)
+    print(f"{settings.chat.exit_hint}\n")
     if message_history:
         turns = len(message_history) // 2
         print(f"Resumed session `{session_id}` with {turns} previous turn(s).\n")
@@ -100,7 +100,7 @@ def chat_loop(agent: Any, store: SessionStore, session_id: str) -> None:
         if not question:
             continue
 
-        if question.lower() in settings.exit_commands:
+        if question.lower() in settings.chat.exit_commands:
             print("Bye.")
             return
 
@@ -124,18 +124,18 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         "-m",
         "--model",
-        default=settings.model_name,
+        default=settings.model.name,
         help="Model name. Defaults to MODEL_NAME from the active environment.",
     )
     parser.add_argument(
         "--temperature",
         type=float,
-        default=settings.temperature,
+        default=settings.model.temperature,
         help="Sampling temperature.",
     )
     parser.add_argument(
         "--session-id",
-        default=settings.default_session_id,
+        default=settings.chat.default_session_id,
         help="Conversation session ID used to load and persist chat history.",
     )
     return parser.parse_args()

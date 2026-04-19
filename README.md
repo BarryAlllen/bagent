@@ -11,6 +11,10 @@
 
 ## 配置方式
 
+推荐先复制 `.env.example`，再按环境调整 `.env.development` / `.env.test` / `.env.production`。
+
+当前项目用到的配置已经全部列在 `.env.example` 里。
+
 ### 1. SQLite
 
 ```env
@@ -61,9 +65,9 @@ bagent --session-id demo -q "帮我总结一下上一次的问题"
 
 ## 扩展存储后端
 
-存储层位于 [src/bagent/session_store.py](/Users/barry/workspace/code/bagent/src/bagent/session_store.py:1)。
+存储层位于 `src/bagent/store/` 目录。
 如果你后续想增加 PostgreSQL、Redis 或别的实现，只需要：
 
-1. 新增一个实现 `SessionStore` 协议的类。
-2. 在 `create_session_store()` 中注册新的 backend 分支。
+1. 在 [src/bagent/store/base.py](/Users/barry/workspace/code/bagent/src/bagent/store/base.py:1) 约定的接口下新增一个实现类。
+2. 在 [src/bagent/store/factory.py](/Users/barry/workspace/code/bagent/src/bagent/store/factory.py:1) 中注册新的 backend 分支。
 3. 在 [src/bagent/settings.py](/Users/barry/workspace/code/bagent/src/bagent/settings.py:1) 中补充对应配置项。
