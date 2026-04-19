@@ -1,0 +1,24 @@
+[project]
+name = "bagent"
+version = "0.1.0"
+description = "Add your description here"
+readme = "README.md"
+authors = [
+    { name = "Barry", email = "barrryx@outlook.com" }
+]
+requires-python = ">=3.12"
+dependencies = [
+    "deepagents>=0.5.3",
+    "fastapi>=0.136.0",
+    "langchain>=1.2.15",
+    "langchain-openai>=1.1.14",
+    "langgraph>=1.1.8",
+    "tavily-python>=0.7.23",
+]
+
+[project.scripts]
+bagent = "bagent:main"
+
+[build-system]
+requires = ["uv_build>=0.11.7,<0.12.0"]
+build-backend = "uv_build"
